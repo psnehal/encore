@@ -37,7 +37,7 @@ class SlurmJob:
             # "export PYTHONPATH={}".format(self.config.get("PYTHONPATH")),
             "export OPENBLAS_NUM_THREADS=1",
             "export OMP_NUM_THREADS=1",
-            "module load singularity"))
+            "module load singularity/.4.4.1"))
 
         return sbatch_headers
 
