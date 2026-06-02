@@ -133,7 +133,7 @@ rule step2_SPAtests:
         SAIGEOutputFile = "step2.bin.{chrom}.txt"
     log:
         "step2_SPAtests_{chrom}.log"
-    threads: 54
+    threads: 1
     params:
         chromVal = resolve_step2_chrom_arg,
         X_PARregion = "10001-2781479,155701383-156030895"

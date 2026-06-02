@@ -16,6 +16,7 @@ DEFAULT_CONFIG = {
     'SAVANT_SIF_FILE':'Saige_Encore.sif',
     'SAVANT_BINARY':'',
     'SAIGE_SIF_FILE':'Saige_Encore.sif',
+    'SAIGE_BINARY':'SAIGE_BINARY',
     'EPACTS_BINARY': 'epacts',
     'TABIX_BINARY':'',
     'BGZIP_BINARY': '',

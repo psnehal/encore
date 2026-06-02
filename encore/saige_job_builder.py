@@ -12,7 +12,7 @@ class SaigeModel(BaseModel):
 
     def __init__(self, working_directory="./", app_config=None):
         BaseModel.__init__(self, working_directory, app_config)
-        self.cores_per_job = 56
+        self.cores_per_job =20
 
     def returnContigs(self, region):
 
@@ -121,7 +121,7 @@ class SaigeModel(BaseModel):
         optlist["phenoFile"] = ped.get("path")
         optlist["BIND_MOUNT"] = bind_path
         optlist["outputPrefix"] = "step1"
-        optlist["nThreads"] = 54
+        optlist["nThreads"] = 20
         optlist["sampleIDColinphenoFile"] = "IND_ID"
         optlist["IsOverwriteVarianceRatioFile"] = "TRUE"
 
