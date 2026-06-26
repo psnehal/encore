@@ -198,6 +198,27 @@ function getDataCols(cols, job_id) {
             className: "dt-body-right"
         });
     }
+    if (cols.indexOf("other") > -1) {
+        datacols.push({
+            data: "other.AF_Allele2",
+            title: "Allele Frequency",
+            type: "num",
+            className: "dt-body-right",
+            render: function(data, type) {
+                if (data === undefined || data === null || data === "") {
+                    return "";
+                }
+
+                var af = parseFloat(data);
+
+                if (type === "display") {
+                    return af.toFixed(6);
+                }
+
+                return af;
+            }
+        });
+    }
     if (cols.indexOf("pos")>-1) {
         datacols.push({data: "pos", title:"Position", 
             render: function(data, type) {
