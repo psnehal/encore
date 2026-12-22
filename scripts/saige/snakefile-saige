@@ -3,14 +3,50 @@ configfile: "config.yaml"
 import os
 import re
 import glob
+from shlex import quote
 
+expected_step2_files = expand(
+        "step2.bin.{chrom}.txt",
+        chrom=chroms
+    )
+    expected_step2_indexes = expand(
+        "step2.bin.{chrom}.txt.index",
+        chrom=chroms
+    )
+    expected_step2_done = expand(
+        "step2.bin.{chrom}.done",
+        chrom=chroms
+    )
+    expected_step2_logs = expand(
+        "step2_SPAtests_{chrom}.log",
+        chrom=chroms
+    )
 
 
 
 # Expect these keys in config.yaml; adjust names if needed.
 chroms = config["contigs"]
-sample_file = config["samples_file"]
-sample_file_male =config["samplesfile_male"]
+
+
+def chr_x_male_sample_file(wildcards):
+    if wildcards.chrom.lower() not in {"x", "chrx"}:
+        return []
+    path = config.get("samplesfile_male")
+    if not path:
+        raise ValueError("Chromosome X requires samplesfile_male in config.yaml")
+    return [path]
+
+
+def chr_x_options(wildcards, input):
+    if not input.chrXMaleSample:
+        return ""
+    return (
+        f"--sampleFile_male={quote(input.chrXMaleSample[0])} "
+        "--X_PARregion=10001-2781479,155701383-156030895 "
+        "--is_rewrite_XnonPAR_forMales=TRUE"
+    )
+
+
 base_dir = config.get("savs_path")  # e.g., "/path/to/sav_dir"
 bgzip = config.get("bgzip")
 tabix = config.get("tabix")
@@ -77,6 +113,9 @@ def resolve_step2_chrom_arg(wildcards):
         return chrom[3:]
     return chrom
 
+def optional_config_arg(config_key, option_name):
+    value = config.get(config_key)
+    return f"--{option_name}={value}" if value is not None else ""
 
 
 rule all:
@@ -90,17 +129,31 @@ rule step1_fitNULLGLMM:
         phenoFile = config["phenoFile"]
     output:
         GMMATmodelFile = "step1.rda",
-        varianceRatioFile = "step1.varianceRatio.txt",
-        saige_log = "saige.log"
+        varianceRatioFile = "step1.varianceRatio.txt"
+    log:
+         "saige.log"
     params:
         plinkFile = config["plinkFile"],
-        covarColList = config["covarColList"],
+        covarArg = (
+                    "--covarColList={}".format(config["covarColList"])
+                    if config.get("covarColList")
+                    else ""
+                ),
+                qCovarArg = (
+                    "--qCovarColList={}".format(config["qCovarColList"])
+                    if config.get("qCovarColList")
+                    else ""
+                ),
         sampleIDColinphenoFile = config["sampleIDColinphenoFile"],
         traitType = config["traitType"],
+        tauInit = "1,0.5" if config["traitType"] == "binary" else "1,0",
         outputPrefix = config["outputPrefix"],
         nThreads = config["nThreads"],
         IsOverwriteVarianceRatioFile = config["IsOverwriteVarianceRatioFile"],
         phenoCol = config["response"]     # <-- was {config[response]}
+        invNormalize = str(config.get("inv_norm", False)).upper()
+    threads:
+            config["nThreads"]
     shell:
         r"""
         set -euo pipefail
@@ -110,13 +163,17 @@ rule step1_fitNULLGLMM:
           --plinkFile={params.plinkFile} \
           --phenoFile={input.phenoFile} \
           --phenoCol={params.phenoCol} \
-          --covarColList={params.covarColList} \
+             {params.covarArg} \
+             {params.qCovarArg}  \
           --sampleIDColinphenoFile={params.sampleIDColinphenoFile} \
           --traitType={params.traitType} \
+          --invNormalize={params.invNormalize} \
           --outputPrefix={params.outputPrefix} \
           --nThreads={params.nThreads} \
+          --LOCO=FALSE \
           --IsOverwriteVarianceRatioFile={params.IsOverwriteVarianceRatioFile} \
-          > saige.log
+          --tauInit={params.tauInit} \
+           > {log} 2>&1
         """
 
 
@@ -125,18 +182,26 @@ rule step1_fitNULLGLMM:
 rule step2_SPAtests:
     input:
         savFile = resolve_sav_file,
-        sampleFile = sample_file,
-        sampleFileMale =sample_file_male,
+        chrXMaleSample = chr_x_male_sample_file,
         GMMATmodelFile = "step1.rda",
         varianceRatioFile = "step1.varianceRatio.txt"
     output:
-        SAIGEOutputFile = "step2.bin.{chrom}.txt"
+          SAIGEOutputFile = "step2.bin.{chrom}.txt",
+          SAIGEIndexFile = temp("step2.bin.{chrom}.txt.index"),
+          completed = temp( "step2.bin.{chrom}.done")
     log:
         "step2_SPAtests_{chrom}.log"
     threads: 1
     params:
         chromVal = resolve_step2_chrom_arg,
-        X_PARregion = "10001-2781479,155701383-156030895"
+        min_maf_arg = optional_config_arg("min_maf", "minMAF"),
+        min_mac_arg = optional_config_arg("min_mac", "minMAC"),
+        vcfField = config.get("vcf_field", "DS"),
+        pCutoffforFirth = config.get("pCutoffforFirth", 0.05),
+        isFirth = lambda wildcards: (
+                        "TRUE" if config["traitType"] == "binary" else "FALSE"
+                    ),
+        chrXOptions = chr_x_options
     shell:
         r"""
         set -euo pipefail
@@ -145,24 +210,20 @@ rule step2_SPAtests:
 
         step2_SPAtests.R \
           --savFile={input.savFile} \
-          --sampleFile={input.sampleFile} \
-          --sampleFile_male={input.sampleFileMale} \
-          --X_PARregion={params.X_PARregion} \
-          --is_rewrite_XnonPAR_forMales=TRUE \
-          --vcfField=GT \
+          {params.chrXOptions} \
+          --vcfField={params.vcfField} \
           --SAIGEOutputFile={output.SAIGEOutputFile} \
           --chrom={params.chromVal} \
-          --minMAF=0 \
-          --minMAC=20 \
+           {params.min_maf_arg} \
+           {params.min_mac_arg} \
           --GMMATmodelFile={input.GMMATmodelFile} \
           --varianceRatioFile={input.varianceRatioFile} \
-          --is_Firth_beta=TRUE \
+          --is_Firth_beta=FALSE \
           --pCutoffforFirth=0.05 \
           --is_output_moreDetails=TRUE \
           --LOCO=FALSE \
-          --X_PARregion="10001-2781479,155701383-156030895" \
-          --is_rewrite_XnonPAR_forMales=TRUE\
-          > {log}
+          > {log} 2>&1
+          touch {output.completed}
         """
 
 # ----------------------------
@@ -171,7 +232,7 @@ rule step2_SPAtests:
 # ----------------------------
 rule merge_step2_results:
     input:
-        expand("step2.bin.{chrom}.txt", chrom=chroms)
+        expected_step2_files
     output:
         final_bgz
     shell:
@@ -204,7 +265,9 @@ rule tabix_index_results:
 rule gzip_logs:
     input:
         base_log = "saige.log",
-        step2_logs = expand("step2_SPAtests_{chrom}.log", chrom=chroms),
+        step2_logs = expected_step2_logs,
+        indexes = expected_step2_indexes,
+        completed = expected_step2_done,
         tbi = final_tbi
     output:
         log_gz
@@ -213,6 +276,8 @@ rule gzip_logs:
         set -euo pipefail
         mkdir -p "{outdir}"
         cat {input.base_log} {input.step2_logs} | gzip -c > {output}
+        mv {output}.tmp {output}
+        rm -f {input.step2_logs}
         """
 
 

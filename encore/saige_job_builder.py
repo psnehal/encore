@@ -15,42 +15,18 @@ class SaigeModel(BaseModel):
         self.cores_per_job =20
 
     def returnContigs(self, region):
-
-        contigVal = {}
-        contigDict = {
-            "chr1": 248956422,
-            "chr2": 242193529,
-            "chr3": 198295559,
-            "chr4": 190214555,
-            "chr5": 181538259,
-            "chr6": 170805979,
-            "chr7": 159345973,
-            "chr8": 145138636,
-            "chr9": 138394717,
-            "chr10": 133797422,
-            "chr11": 135086622,
-            "chr12": 133275309,
-            "chr13": 114364328,
-            "chr14": 107043718,
-            "chr15": 101991189,
-            "chr16": 90338345,
-            "chr17": 83257441,
-            "chr18": 80373285,
-            "chr19": 58617616,
-            "chr20": 64444167,
-            "chr21": 46709983,
-            "chr22": 50818468,
-            "chrX": 156040895
-        }
-
-
-        if (region == "all"):
-            contigVal = contigDict
-        else:
-            regval = contigDict.get(region)
-            contigVal[region] = regval
-
-        return contigVal
+        contigs = [
+            "chr1", "chr2", "chr3", "chr4", "chr5", "chr6",
+            "chr7", "chr8", "chr9", "chr10", "chr11", "chr12",
+            "chr13", "chr14", "chr15", "chr16", "chr17", "chr18",
+            "chr19", "chr20", "chr21", "chr22", "chrX",
+        ]
+        if region is None or region == "all":
+            return contigs
+        region = region.strip()
+        if region not in contigs:
+            raise ValueError("Unsupported chromosome: {}".format(region))
+        return [region]
 
     def get_opts(self, model, geno):
         opts = {}
@@ -71,25 +47,16 @@ class SaigeModel(BaseModel):
                 raise Exception("Unrecognized variant filter ({})".format(vf))
 
         opts['region_size'] = 10000000
-        region_value = model.get("region", None)
-        print("geno name",geno.name.lower())
-        strip_chr = geno.name and "lossoffunction6" in geno.name.lower()
-        print("strip_chr",strip_chr)
-        opts["lof"] =strip_chr
-        contigval = ''
-        if region_value is None:
-            contigval = self.returnContigs("all")
-            opts['contigs'] = contigval
+        region = (model.get("region") or "all").lower()
+        if region in {"all", "gwas"}:
+            opts["contigs"] = self.returnContigs("all")
         else:
-            region = model.get("region")
-            if region.startswith("CHR"):
-                region = region[3:]
-            if strip_chr:
-                region = region.replace("chr", "").replace("CHR", "")
-            opts["CHRS"] = region
-
-        # elif geno.get_chromosomes():
-        #     opts.append("CHRS='{}'".format(geno.get_chromosomes()))
+            chrom = region[3:] if region.startswith("chr") else region
+            chrom = "chrX" if chrom == "x" else "chr" + chrom
+            contigs = self.returnContigs("all")
+            if chrom not in contigs:
+                raise ValueError("Unsupported SAIGE chromosome: {}".format(region))
+            opts["contigs"] = {chrom: contigs[chrom]}
         return opts
 
     def get_analysis_commands(self, model_spec, geno, ped, pheno):
@@ -113,10 +80,17 @@ class SaigeModel(BaseModel):
         optlist = self.get_opts(model_spec, geno)
         optlist["post_processing_script_dir"] = self.app_config["POST_PROCESSING_SCRIPT"]
         optlist["gene_annotation_bed"] = self.app_config["NEAREST_GENE_BED"]
+        genotype_name = "".join(
+            character for character in (geno.name or "").lower()
+            if character.isalnum()
+        )
+        optlist["lof"] = genotype_name.startswith("lossoffunction")
+        optlist["vcf_field"] = "GT" if optlist["lof"] else "DS"
         optlist["savs_path"] = geno.get_sav_path(1).replace("chr1.sav", "")
         optlist["plinkFile"] = geno.get_pca_genotypes_path().replace(".bed", "")
-        optlist["samples_file"] = geno.get_samples_path()
-        optlist["samplesfile_male"] = geno.get_samplesfile_male_path()
+        #optlist["samples_file"] = geno.get_samples_path()
+        if "chrX" in optlist["contigs"]:
+            optlist["samplesfile_male"] = geno.get_samplesfile_male_path()
         optlist["output_dir"] = self.working_directory
         optlist["phenoFile"] = ped.get("path")
         optlist["BIND_MOUNT"] = bind_path
@@ -199,12 +173,19 @@ class SaigeModel(BaseModel):
         return {"commands": cmds}
 
     def get_progress(self):
-        output_file_glob = self.relative_path("step2.bin.*.txt")
+        output_file_glob = self.relative_path("step2.bin.*.done")
         fre = r'step2\.bin\.(?P<chr>\w+)\.txt$'
-        resp = get_chr_chunk_progress(output_file_glob, fre)
-        resp2=get_chr_file_progress(output_file_glob, fre)
-        print("result from new file athod",resp2 )
-        return resp
+        config_path = self.relative_path("config.yaml")
+        expected_total = 23
+
+        if os.path.isfile(config_path):
+            with open(config_path) as config_file:
+                job_config = yaml.safe_load(config_file) or {}
+
+            expected_total = len(job_config.get("contigs", [])) or 23
+        print("result from new file athod" )
+        return get_chr_file_progress(output_file_glob, expected_total)
+
 
     def validate_model_spec(self, model_spec):
         if not "pipeline_version" in model_spec:
